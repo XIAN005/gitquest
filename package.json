@@ -1,0 +1,19 @@
+{
+  "name": "gitquest",
+  "version": "1.0.0",
+  "description": "Un jeu de terminal, dans le navigateur, pour apprendre Git pas à pas.",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/engine.test.js",
+    "start": "python3 -m http.server 8080"
+  },
+  "keywords": [
+    "git",
+    "jeu",
+    "apprentissage",
+    "javascript",
+    "education"
+  ],
+  "author": "",
+  "license": "MIT"
+}

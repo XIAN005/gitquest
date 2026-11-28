@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GitQuest — apprends Git en jouant</title>
+  <meta name="description" content="GitQuest : un jeu de terminal pour apprendre Git pas à pas, avec missions, graphe de commits et bac à sable.">
+  <meta name="theme-color" content="#0d1117">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Ccircle cx='20' cy='18' r='7' fill='%233fb950'/%3E%3Ccircle cx='44' cy='32' r='7' fill='%2358a6ff'/%3E%3Ccircle cx='20' cy='46' r='7' fill='%23bc8cff'/%3E%3Cpath d='M20 25v14M27 20l12 9' stroke='%238b949e' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <circle cx="20" cy="16" r="7" fill="#3fb950"/>
+          <circle cx="46" cy="32" r="7" fill="#58a6ff"/>
+          <circle cx="20" cy="48" r="7" fill="#bc8cff"/>
+          <path d="M20 23v18M27 19l13 9" stroke="#8b949e" stroke-width="4" fill="none" stroke-linecap="round"/>
+        </svg>
+        <div class="brand-text">
+          <h1>GitQuest</h1>
+          <span>Apprends Git en jouant</span>
+        </div>
+      </div>
+
+      <div class="progress-wrap" aria-label="Progression">
+        <div class="progress-label">
+          <span id="progressText">Mission 1 / 11</span>
+          <span id="progressPercent">0 %</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-bar" id="progressBar"></div>
+        </div>
+      </div>
+
+      <div class="xp-pill" title="Points d'expérience">
+        <span aria-hidden="true">✦</span>
+        <span id="xpValue">0</span><span class="xp-unit">XP</span>
+      </div>
+
+      <div class="top-actions">
+        <button class="btn btn-ghost" id="sandboxBtn" type="button" title="Explorer librement">Bac à sable</button>
+        <button class="btn btn-ghost" id="helpBtn" type="button" title="Aide et raccourcis">Aide</button>
+        <button class="btn btn-ghost danger" id="resetGameBtn" type="button" title="Effacer la progression">Recommencer</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel mission-panel" aria-labelledby="missionTitle">
+        <div class="mission-top">
+          <span class="badge badge-level" id="missionBadge">Mission 1</span>
+          <span class="badge badge-xp" id="missionXp">+100 XP</span>
+        </div>
+        <h2 id="missionTitle">Chargement…</h2>
+        <p class="mission-story" id="missionStory"></p>
+
+        <div class="objective-box">
+          <h3><span aria-hidden="true">◆</span> Objectif</h3>
+          <p id="missionObjective"></p>
+        </div>
+
+        <div class="mission-buttons">
+          <button class="btn btn-soft" id="hintBtn" type="button">💡 Indice</button>
+          <button class="btn btn-soft" id="solutionBtn" type="button">🔑 Solution</button>
+        </div>
+        <div class="hint-box" id="hintBox" hidden></div>
+
+        <div class="success-box" id="successBox" hidden>
+          <div class="success-head">
+            <span class="success-check" aria-hidden="true">✓</span>
+            <div>
+              <strong>Mission accomplie !</strong>
+              <p id="successLesson"></p>
+            </div>
+          </div>
+          <button class="btn btn-primary" id="nextBtn" type="button">Mission suivante →</button>
+        </div>
+
+        <details class="cheatsheet" id="cheatsheet">
+          <summary>Aide-mémoire des commandes</summary>
+          <div class="cheat-body" id="cheatBody"></div>
+        </details>
+      </section>
+
+      <section class="panel terminal-panel" aria-label="Terminal GitQuest">
+        <div class="terminal-head">
+          <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+          <span class="terminal-title">terminal — ~/recipe-book</span>
+          <button class="icon-btn" id="clearBtn" type="button" title="Nettoyer le terminal (Ctrl+L)" aria-label="Nettoyer le terminal">⌫</button>
+        </div>
+        <div class="terminal" id="terminal" role="log" aria-live="polite" tabindex="-1"></div>
+        <form class="prompt-row" id="termForm" autocomplete="off">
+          <label class="prompt" for="termInput">
+            <span class="prompt-path">~/recipe-book</span>
+            <span class="prompt-branch" id="promptBranch">main</span>
+            <span class="prompt-dollar">$</span>
+          </label>
+          <input id="termInput" name="command" type="text" spellcheck="false"
+                 autocapitalize="off" autocorrect="off"
+                 aria-label="Saisir une commande" placeholder="Tape une commande…">
+        </form>
+        <div class="terminal-foot">
+          <span><kbd>Tab</kbd> compléter</span>
+          <span><kbd>↑</kbd><kbd>↓</kbd> historique</span>
+          <span><kbd>Ctrl</kbd>+<kbd>L</kbd> effacer</span>
+        </div>
+      </section>
+
+      <aside class="side-col">
+        <section class="panel graph-panel" aria-label="Graphe des commits">
+          <div class="panel-head">
+            <h3>Graphe des commits</h3>
+            <span class="legend-head" title="Position actuelle">HEAD</span>
+          </div>
+          <div class="graph-scroll" id="graph"></div>
+          <div class="branch-list" id="branchList"></div>
+        </section>
+
+        <section class="panel files-panel" aria-label="Fichiers du projet">
+          <div class="panel-head">
+            <h3>Fichiers</h3>
+            <div class="file-legend" aria-hidden="true">
+              <span class="dot dot-staged" title="Indexé"></span>
+              <span class="dot dot-unstaged" title="Modifié"></span>
+              <span class="dot dot-untracked" title="Non suivi"></span>
+            </div>
+          </div>
+          <ul class="file-list" id="fileList"></ul>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="footer">
+      <span>GitQuest · simulation locale, rien n'est envoyé sur Internet.</span>
+      <span>Fait pour apprendre — <a href="https://git-scm.com/book/fr/v2" target="_blank" rel="noopener">le livre Git gratuit</a></span>
+    </footer>
+  </div>
+
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"></div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="js/engine.js"></script>
+  <script src="js/levels.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
