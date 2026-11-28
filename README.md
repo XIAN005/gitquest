@@ -6,6 +6,8 @@ GitQuest est un jeu pédagogique en français : un terminal simulé, onze missio
 progressives, un graphe de commits vivant et un bac à sable pour expérimenter
 sans risque. Aucune installation, aucune dépendance, aucun compte.
 
+**▶ Jouer en ligne : <https://xian005.github.io/gitquest/>**
+
 ```
   ~/recipe-book (main) $ git status
   Sur la branche main
@@ -39,7 +41,7 @@ recommencer autant de fois que nécessaire.
 ### En local
 
 ```bash
-git clone https://github.com/<ton-compte>/gitquest.git
+git clone https://github.com/XIAN005/gitquest.git
 cd gitquest
 python3 -m http.server 8080
 ```
@@ -51,6 +53,9 @@ plus fiable pour la sauvegarde de progression et les règles de sécurité du
 navigateur.
 
 ### Sur GitHub Pages
+
+Le dépôt officiel est déjà publié sur
+<https://xian005.github.io/gitquest/>. Pour publier ta propre copie :
 
 1. Crée un dépôt public sur GitHub et pousse le projet :
 
