@@ -1,5 +1,9 @@
 # GitQuest
 
+[![Tests](https://github.com/XIAN005/gitquest/actions/workflows/tests.yml/badge.svg)](https://github.com/XIAN005/gitquest/actions/workflows/tests.yml)
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-3fb950.svg)](LICENSE)
+[![Jouer en ligne](https://img.shields.io/badge/jouer-en%20ligne-58a6ff.svg)](https://xian005.github.io/gitquest/)
+
 **Apprends Git en jouant, directement dans ton navigateur.**
 
 GitQuest est un jeu pédagogique en français : un terminal simulé, onze missions
