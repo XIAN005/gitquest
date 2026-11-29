@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GitQuest — apprends Git en jouant</title>
-  <meta name="description" content="GitQuest : un jeu de terminal pour apprendre Git pas à pas, avec missions, graphe de commits et bac à sable.">
+  <title>GitQuest — apprends Git et GitHub en jouant</title>
+  <meta name="description" content="GitQuest : apprends Git et GitHub pas à pas dans un terminal simulé, avec 16 missions, un graphe de commits, des pull requests et un bac à sable.">
   <meta name="theme-color" content="#0d1117">
   <link rel="canonical" href="https://xian005.github.io/gitquest/">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="fr_FR">
   <meta property="og:site_name" content="GitQuest">
-  <meta property="og:title" content="GitQuest — apprends Git en jouant">
-  <meta property="og:description" content="11 missions, un terminal Git simulé et un graphe de commits pour apprendre Git sans risque.">
+  <meta property="og:title" content="GitQuest — apprends Git et GitHub en jouant">
+  <meta property="og:description" content="16 missions, un terminal Git simulé, des pull requests et un graphe de commits pour apprendre Git et GitHub sans risque.">
   <meta property="og:url" content="https://xian005.github.io/gitquest/">
   <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="GitQuest — apprends Git en jouant">
-  <meta name="twitter:description" content="11 missions, un terminal Git simulé et un graphe de commits pour apprendre Git sans risque.">
+  <meta name="twitter:title" content="GitQuest — apprends Git et GitHub en jouant">
+  <meta name="twitter:description" content="16 missions, un terminal Git simulé, des pull requests et un graphe de commits pour apprendre Git et GitHub sans risque.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1117'/%3E%3Ccircle cx='20' cy='18' r='7' fill='%233fb950'/%3E%3Ccircle cx='44' cy='32' r='7' fill='%2358a6ff'/%3E%3Ccircle cx='20' cy='46' r='7' fill='%23bc8cff'/%3E%3Cpath d='M20 25v14M27 20l12 9' stroke='%238b949e' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="assets/styles.css">
 </head>
@@ -31,13 +31,13 @@
         </svg>
         <div class="brand-text">
           <h1>GitQuest</h1>
-          <span>Apprends Git en jouant</span>
+          <span>Apprends Git et GitHub en jouant</span>
         </div>
       </div>
 
       <div class="progress-wrap" aria-label="Progression">
         <div class="progress-label">
-          <span id="progressText">Mission 1 / 11</span>
+          <span id="progressText">Mission 1 / 16</span>
           <span id="progressPercent">0 %</span>
         </div>
         <div class="progress-track">
@@ -61,6 +61,7 @@
       <section class="panel mission-panel" aria-labelledby="missionTitle">
         <div class="mission-top">
           <span class="badge badge-level" id="missionBadge">Mission 1</span>
+          <span class="badge badge-theme" id="missionTheme">Bases</span>
           <span class="badge badge-xp" id="missionXp">+100 XP</span>
         </div>
         <h2 id="missionTitle">Chargement…</h2>
@@ -139,11 +140,19 @@
           </div>
           <ul class="file-list" id="fileList"></ul>
         </section>
+
+        <section class="panel github-panel" aria-label="Dépôt GitHub simulé">
+          <div class="panel-head">
+            <h3>GitHub</h3>
+            <span class="gh-state" id="githubState">hors ligne</span>
+          </div>
+          <div class="github-body" id="githubBody"></div>
+        </section>
       </aside>
     </main>
 
     <footer class="footer">
-      <span>GitQuest · simulation locale, rien n'est envoyé sur Internet.</span>
+      <span>GitQuest · simulation locale : le dépôt distant est fictif, rien n'est envoyé sur Internet.</span>
       <span>Fait pour apprendre — <a href="https://git-scm.com/book/fr/v2" target="_blank" rel="noopener">le livre Git gratuit</a></span>
     </footer>
   </div>

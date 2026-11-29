@@ -191,6 +191,84 @@
     return lines;
   }
 
+  function applyFiles(tree, files) {
+    var out = clone(tree);
+    Object.keys(files || {}).forEach(function (p) {
+      if (files[p] === null) delete out[p];
+      else out[p] = files[p];
+    });
+    return out;
+  }
+
+  /*
+   * Fusion à trois points de deux arbres. Retourne le nouvel arbre et la liste
+   * des chemins en conflit (avec marqueurs dans l'arbre).
+   */
+  function mergeTrees(baseTree, headTree, targetTree, label) {
+    var paths = new Set(
+      Object.keys(baseTree).concat(Object.keys(headTree), Object.keys(targetTree))
+    );
+    var merged = {};
+    var conflicts = [];
+    Array.from(paths).forEach(function (p) {
+      var b = has(baseTree, p) ? baseTree[p] : undefined;
+      var h = has(headTree, p) ? headTree[p] : undefined;
+      var t = has(targetTree, p) ? targetTree[p] : undefined;
+      if (h === t) {
+        merged[p] = h;
+      } else if (h === b) {
+        merged[p] = t;
+      } else if (t === b) {
+        merged[p] = h;
+      } else {
+        var marker = '<<<<<<< HEAD\n' + (h === undefined ? '' : h) +
+          (h !== undefined && h.slice(-1) !== '\n' ? '\n' : '') +
+          '=======\n' + (t === undefined ? '' : t) +
+          (t !== undefined && t.slice(-1) !== '\n' ? '\n' : '') +
+          '>>>>>>> ' + label + '\n';
+        merged[p] = marker;
+        conflicts.push(p);
+      }
+    });
+    return { tree: merged, conflicts: conflicts };
+  }
+
+  /* Analyse très simple de --option valeur et -f. */
+  function parseFlags(args) {
+    var values = {};
+    var flags = {};
+    var positional = [];
+    for (var i = 0; i < args.length; i++) {
+      var a = args[i];
+      if (a.indexOf('--') === 0 && a.length > 2) {
+        var key = a.slice(2);
+        var eq = key.indexOf('=');
+        if (eq !== -1) {
+          values[key.slice(0, eq)] = key.slice(eq + 1);
+        } else if (args[i + 1] !== undefined && args[i + 1].charAt(0) !== '-') {
+          values[key] = args[++i];
+        } else {
+          flags[key] = true;
+        }
+      } else if (a.charAt(0) === '-' && a.length > 1 && a !== '-') {
+        flags[a.slice(1)] = true;
+      } else {
+        positional.push(a);
+      }
+    }
+    return { values: values, flags: flags, positional: positional };
+  }
+
+  function remoteHost(url) {
+    return String(url || '')
+      .replace(/^https?:\/\//, '')
+      .replace(/^git@([^:]+):/, '$1:');
+  }
+
+  function normalizeUrl(url) {
+    return String(url || '').replace(/\.git$/, '').replace(/\/+$/, '');
+  }
+
   var line = function (text, cls) {
     return { text: text, cls: cls || 'out' };
   };
@@ -220,6 +298,13 @@
     this.counter = 0;
     this.history = [];
     this.lastHead = null;
+
+    /* Dépôts distants simulés (GitHub) */
+    this.remotes = {};
+    this.remoteRefs = {};
+    this.upstream = {};
+    this.github = { pullRequests: [], nextNumber: 1 };
+    this.cloneSource = null;
   };
 
   /* ---------------------------------------------------------------- état */
@@ -361,9 +446,13 @@
     var tips = Object.keys(this.branches)
       .map(function (n) { return self.branches[n]; })
       .filter(Boolean);
+    Object.keys(this.remoteRefs).forEach(function (ref) {
+      if (self.remoteRefs[ref]) tips.push(self.remoteRefs[ref]);
+    });
     var reach = this.reachable(tips);
     var commits = Array.from(reach)
       .map(function (id) { return self.byId[id]; })
+      .filter(Boolean)
       .sort(function (a, b) { return b.time - a.time; })
       .map(function (c) {
         return {
@@ -379,6 +468,9 @@
       headId: this.currentCommitId(),
       branches: Object.keys(this.branches).map(function (name) {
         return { name: name, id: self.branches[name] };
+      }),
+      remotes: Object.keys(this.remoteRefs).sort().map(function (ref) {
+        return { name: ref, id: self.remoteRefs[ref] };
       }),
       commits: commits
     };
@@ -436,7 +528,11 @@
     return tree;
   };
 
-  GitEngine.prototype.makeCommit = function (message, tree, parents) {
+  /*
+   * Fabrique un commit sans l'inscrire dans le dépôt local. Sert aux commits
+   * créés directement sur GitHub (collaborateur, fusion de pull request).
+   */
+  GitEngine.prototype.detachedCommit = function (message, tree, parents) {
     this.counter++;
     var time = this.clock + this.counter * 60000;
     var payload = JSON.stringify({
@@ -446,9 +542,8 @@
       time: time,
       counter: this.counter
     });
-    var id = hashId(payload);
-    var commit = {
-      id: id,
+    return {
+      id: hashId(payload),
       message: message,
       parents: parents.slice(),
       tree: tree,
@@ -456,12 +551,147 @@
       email: EMAIL,
       time: time
     };
+  };
+
+  GitEngine.prototype.createCommit = function (message, tree, parents) {
+    var commit = this.detachedCommit(message, tree, parents);
     this.commits.push(commit);
-    this.byId[id] = commit;
-    this.branches[this.head] = id;
+    this.byId[commit.id] = commit;
+    return commit;
+  };
+
+  GitEngine.prototype.makeCommit = function (message, tree, parents) {
+    var commit = this.createCommit(message, tree, parents);
+    this.branches[this.head] = commit.id;
     this.index = {};
     this.merging = null;
     return commit;
+  };
+
+  /* ------------------------------------------------------- dépôts distants */
+
+  GitEngine.prototype.snapshot = function () {
+    var self = this;
+    var commits = {};
+    Object.keys(this.byId).forEach(function (id) {
+      var c = self.byId[id];
+      commits[id] = {
+        id: c.id,
+        message: c.message,
+        parents: c.parents.slice(),
+        tree: clone(c.tree),
+        author: c.author,
+        email: c.email,
+        time: c.time
+      };
+    });
+    return { branches: clone(this.branches), commits: commits };
+  };
+
+  GitEngine.prototype.addRemote = function (name, url) {
+    if (has(this.remotes, name)) return null;
+    this.remotes[name] = { name: name, url: url, branches: {}, commits: {} };
+    return this.remotes[name];
+  };
+
+  /*
+   * Remplit un dépôt distant à partir de l'état local (utilisé par les
+   * scénarios pour simuler un dépôt GitHub déjà existant).
+   */
+  GitEngine.prototype.seedRemote = function (name, url) {
+    var snap = this.snapshot();
+    var remote = {
+      name: name,
+      url: url,
+      branches: clone(snap.branches),
+      commits: snap.commits
+    };
+    this.remotes[name] = remote;
+    var self = this;
+    Object.keys(remote.branches).forEach(function (b) {
+      if (remote.branches[b]) self.remoteRefs[name + '/' + b] = remote.branches[b];
+    });
+    return remote;
+  };
+
+  GitEngine.prototype.copyCommitsToRemote = function (remote, id) {
+    var self = this;
+    this.reachable([id]).forEach(function (cid) {
+      if (has(remote.commits, cid)) return;
+      var c = self.byId[cid];
+      if (!c) return;
+      remote.commits[cid] = {
+        id: c.id,
+        message: c.message,
+        parents: c.parents.slice(),
+        tree: clone(c.tree),
+        author: c.author,
+        email: c.email,
+        time: c.time
+      };
+    });
+  };
+
+  GitEngine.prototype.storeRemoteCommit = function (remote, commit) {
+    remote.commits[commit.id] = {
+      id: commit.id,
+      message: commit.message,
+      parents: commit.parents.slice(),
+      tree: clone(commit.tree),
+      author: commit.author,
+      email: commit.email,
+      time: commit.time
+    };
+    return commit;
+  };
+
+  GitEngine.prototype.importRemote = function (remote) {
+    var self = this;
+    Object.keys(remote.commits).forEach(function (id) {
+      if (!self.byId[id]) self.byId[id] = remote.commits[id];
+    });
+    Object.keys(remote.branches).forEach(function (b) {
+      if (remote.branches[b]) self.remoteRefs[remote.name + '/' + b] = remote.branches[b];
+    });
+  };
+
+  /*
+   * Crée un commit directement sur le serveur, comme le ferait un collaborateur.
+   */
+  GitEngine.prototype.remoteCommit = function (remoteName, branch, message, files) {
+    var remote = this.remotes[remoteName];
+    if (!remote) return null;
+    var baseId = remote.branches[branch];
+    var baseTree = baseId && remote.commits[baseId] ? remote.commits[baseId].tree : {};
+    var tree = applyFiles(baseTree, files || {});
+    var commit = this.detachedCommit(message, tree, baseId ? [baseId] : []);
+    this.storeRemoteCommit(remote, commit);
+    remote.branches[branch] = commit.id;
+    this.remoteRefs[remoteName + '/' + branch] = commit.id;
+    return commit;
+  };
+
+  GitEngine.prototype.githubRepoName = function () {
+    var origin = this.remotes.origin;
+    var url = origin ? origin.url : '';
+    var clean = url.replace(/\.git$/, '');
+    var parts = clean.split(/[\/:]/).filter(Boolean);
+    if (parts.length >= 2) return parts[parts.length - 2] + '/' + parts[parts.length - 1];
+    return 'joueur/recipe-book';
+  };
+
+  GitEngine.prototype.aheadBehind = function (localId, remoteId) {
+    var local = this.ancestors(localId);
+    var remote = this.ancestors(remoteId);
+    var ahead = 0;
+    var behind = 0;
+    local.forEach(function (id) { if (!remote.has(id)) ahead++; });
+    remote.forEach(function (id) { if (!local.has(id)) behind++; });
+    return { ahead: ahead, behind: behind };
+  };
+
+  GitEngine.prototype.upstreamOf = function (branch) {
+    return this.upstream[branch] || null;
   };
 
   /*
@@ -534,6 +764,9 @@
         labels.push(name === self.head ? 'HEAD -> ' + name : name);
       }
     });
+    Object.keys(this.remoteRefs).forEach(function (ref) {
+      if (self.remoteRefs[ref] === id) labels.push(ref);
+    });
     return labels.length ? ' (' + labels.join(', ') + ')' : '';
   };
 
@@ -560,6 +793,7 @@
       }
       return this.git(tokens.slice(1));
     }
+    if (cmd === 'gh') return this.gh(tokens.slice(1));
     return this.builtin(cmd, tokens.slice(1));
   };
 
@@ -608,7 +842,7 @@
     if (sub === 'config') {
       return { lines: [line('(configuration simulée : aucune action nécessaire)', 'muted')] };
     }
-    if (sub !== 'init' && !this.initialized) {
+    if (sub !== 'init' && sub !== 'clone' && !this.initialized) {
       return err('fatal : ce n\'est pas un dépôt git (ou aucun des répertoires parents) : .git');
     }
 
@@ -627,14 +861,11 @@
       case 'restore': return this.cmdRestore(rest);
       case 'rm': return this.cmdRm(rest);
       case 'show': return this.cmdShow(rest);
-      case 'remote': case 'push': case 'pull': case 'fetch':
-        return {
-          lines: [
-            line('Cette commande concerne un serveur distant.', 'muted'),
-            line('GitQuest est une simulation locale : rien n\'est envoyé sur Internet.', 'muted'),
-            line('Dans la vraie vie : git remote add origin <url> puis git push -u origin main.', 'out')
-          ]
-        };
+      case 'remote': return this.cmdRemote(rest);
+      case 'push': return this.cmdPush(rest);
+      case 'pull': return this.cmdPull(rest);
+      case 'fetch': return this.cmdFetch(rest);
+      case 'clone': return this.cmdClone(rest);
       default:
         return err('git : « ' + sub + ' » n\'est pas une commande git. Tapez « help ».');
     }
@@ -662,6 +893,25 @@
     var s = this.statusInfo();
     var lines = [];
     lines.push(line('Sur la branche ' + this.head, 'branch'));
+    var upstream = this.upstream[this.head];
+    var localId = this.currentCommitId();
+    if (upstream && localId && has(this.remoteRefs, upstream)) {
+      var ab = this.aheadBehind(localId, this.remoteRefs[upstream]);
+      if (!ab.ahead && !ab.behind) {
+        lines.push(line('Votre branche est à jour avec « ' + upstream + ' ».', 'ok'));
+      } else {
+        if (ab.ahead) {
+          lines.push(line('Votre branche est en avance de ' + ab.ahead +
+            ' commit(s) sur « ' + upstream + ' ».', 'warn'));
+          lines.push(line('  (utilisez « git push » pour publier vos commits)', 'muted'));
+        }
+        if (ab.behind) {
+          lines.push(line('Votre branche est en retard de ' + ab.behind +
+            ' commit(s) sur « ' + upstream + ' ».', 'warn'));
+          lines.push(line('  (utilisez « git pull » pour intégrer les changements distants)', 'muted'));
+        }
+      }
+    }
     if (!this.currentCommitId()) lines.push(line('', 'out'), line('Aucun commit pour l\'instant', 'muted'));
     if (this.merging) {
       lines.push(line('', 'out'));
@@ -842,6 +1092,9 @@
     }
     if (all) {
       var tips = Object.keys(this.branches).map(function (b) { return self.branches[b]; }).filter(Boolean);
+      Object.keys(this.remoteRefs).forEach(function (ref) {
+        if (self.remoteRefs[ref]) tips.push(self.remoteRefs[ref]);
+      });
       list = Array.from(this.reachable(tips))
         .map(function (id) { return self.byId[id]; })
         .sort(function (a, b) { return b.time - a.time; });
@@ -907,6 +1160,9 @@
   GitEngine.prototype.cmdBranch = function (args) {
     var self = this;
     var del = args.filter(function (a) { return a === '-d' || a === '-D'; }).length > 0;
+    var listRemote = args.indexOf('-r') !== -1;
+    var listAll = args.indexOf('-a') !== -1;
+    var verbose = args.indexOf('-v') !== -1 || args.indexOf('-vv') !== -1;
     var names = args.filter(function (a) { return a.charAt(0) !== '-'; });
 
     if (del) {
@@ -932,11 +1188,29 @@
       return { lines: created.map(function (b) { return line('Branche « ' + b + ' » créée.', 'ok'); }) };
     }
 
-    return {
-      lines: this.getBranches().map(function (b) {
-        return line((b.current ? '* ' : '  ') + b.name + (b.short ? ' ' + b.short : ''), b.current ? 'branch' : 'out');
-      })
-    };
+    var lines = [];
+    if (!listRemote) {
+      this.getBranches().forEach(function (b) {
+        var suffix = '';
+        if (verbose && b.id) {
+          var up = self.upstream[b.name];
+          if (up) {
+            var ab = has(self.remoteRefs, up) ? self.aheadBehind(b.id, self.remoteRefs[up]) : null;
+            suffix = ' [' + up + (ab && ab.ahead ? ': en avance de ' + ab.ahead : '') +
+              (ab && ab.behind ? ': en retard de ' + ab.behind : '') + ']';
+          }
+        }
+        lines.push(line((b.current ? '* ' : '  ') + b.name +
+          (b.short ? ' ' + b.short : '') + suffix, b.current ? 'branch' : 'out'));
+      });
+    }
+    if (listRemote || listAll) {
+      Object.keys(this.remoteRefs).sort().forEach(function (ref) {
+        var id = self.remoteRefs[ref];
+        lines.push(line('  remotes/' + ref + (id ? ' ' + short(id) : ''), 'muted'));
+      });
+    }
+    return { lines: lines };
   };
 
   GitEngine.prototype.cmdSwitch = function (args, isCheckout) {
@@ -1001,30 +1275,16 @@
     };
   };
 
-  GitEngine.prototype.cmdMerge = function (args) {
+  /*
+   * Fusionne un commit cible dans la branche courante. Utilisé par git merge
+   * et par git pull. Suppose que l'état local est propre.
+   */
+  GitEngine.prototype.mergeInto = function (targetId, label) {
     var self = this;
-    if (args.indexOf('--abort') !== -1) {
-      if (!this.merging) return err('fatal : aucune fusion en cours');
-      var back = this.merging.headId;
-      var prevTree = this.headTree();
-      var prevIndex = clone(this.index);
-      this.merging = null;
-      this.branches[this.head] = back;
-      this.checkoutTree(back, prevTree, prevIndex);
-      return ok('Fusion annulée.');
-    }
-    var name = args.filter(function (a) { return a.charAt(0) !== '-'; })[0];
-    if (!name) return err('git merge : précisez une branche');
-    if (this.merging) return err('error: une fusion est déjà en cours (utilisez « git commit » ou « git merge --abort »)');
-    if (!has(this.branches, name)) return err('merge : « ' + name + ' » — branche inconnue');
-    var targetId = this.branches[name];
     var headId = this.currentCommitId();
-    if (!targetId) return err('merge : la branche « ' + name + ' » n\'a aucun commit');
     if (!headId) return err('fatal : la branche actuelle n\'a aucun commit');
 
-    if (this.isAncestor(targetId, headId)) {
-      return ok('Déjà à jour.');
-    }
+    if (this.isAncestor(targetId, headId)) return ok('Déjà à jour.');
 
     var s = this.statusInfo();
     if (s.staged.length || s.unstaged.length) {
@@ -1049,44 +1309,20 @@
       };
     }
 
-    var untrackedFiles = {};
-
-    var baseId = this.mergeBase(headId, targetId);
-    var base = this.treeOf(baseId);
     var head = this.treeOf(headId);
     var target = this.treeOf(targetId);
+    var untrackedFiles = {};
     Object.keys(this.work).forEach(function (p) {
       if (!has(head, p) && !has(self.index, p)) untrackedFiles[p] = self.work[p];
     });
-    var paths = new Set(
-      Object.keys(base).concat(Object.keys(head), Object.keys(target))
-    );
-    var merged = {};
-    var conflicts = [];
 
-    Array.from(paths).forEach(function (p) {
-      var b = has(base, p) ? base[p] : undefined;
-      var h = has(head, p) ? head[p] : undefined;
-      var t = has(target, p) ? target[p] : undefined;
-      if (h === t) {
-        merged[p] = h;
-      } else if (h === b) {
-        merged[p] = t;
-      } else if (t === b) {
-        merged[p] = h;
-      } else {
-        var marker = '<<<<<<< HEAD\n' + (h === undefined ? '' : h) +
-          (h !== undefined && h.slice(-1) !== '\n' ? '\n' : '') +
-          '=======\n' + (t === undefined ? '' : t) +
-          (t !== undefined && t.slice(-1) !== '\n' ? '\n' : '') +
-          '>>>>>>> ' + name + '\n';
-        merged[p] = marker;
-        conflicts.push(p);
-      }
-    });
+    var baseId = this.mergeBase(headId, targetId);
+    var result = mergeTrees(this.treeOf(baseId), head, target, label);
+    var merged = result.tree;
+    var conflicts = result.conflicts;
 
     var lines = [];
-    if (baseId) lines.push(line('Fusion de « ' + name + ' » dans « ' + this.head + ' »…', 'muted'));
+    if (baseId) lines.push(line('Fusion de « ' + label + ' » dans « ' + this.head + ' »…', 'muted'));
 
     if (conflicts.length) {
       Object.keys(merged).forEach(function (p) {
@@ -1098,7 +1334,7 @@
         self.index[p] = merged[p] === undefined ? null : merged[p];
       });
       this.merging = {
-        branch: name,
+        branch: label,
         headId: headId,
         targetId: targetId,
         conflicts: conflicts
@@ -1114,14 +1350,476 @@
       if (merged[p] === undefined) delete tree[p];
       else tree[p] = merged[p];
     });
-    var parents = [headId, targetId];
-    var commit = this.makeCommit('Fusion de la branche « ' + name + ' »', tree, parents);
+    var commit = this.makeCommit('Fusion de la branche « ' + label + ' »', tree, [headId, targetId]);
     this.work = clone(tree);
     Object.assign(this.work, untrackedFiles);
     this.index = {};
     lines.push(line('Fusion effectuée par la stratégie « ort ».', 'muted'));
-    lines.push(line('[' + this.head + ' ' + short(commit.id) + '] Fusion de la branche « ' + name + ' »', 'ok'));
+    lines.push(line('[' + this.head + ' ' + short(commit.id) + '] Fusion de la branche « ' + label + ' »', 'ok'));
     return { lines: lines };
+  };
+
+  GitEngine.prototype.cmdMerge = function (args) {
+    if (args.indexOf('--abort') !== -1) {
+      if (!this.merging) return err('fatal : aucune fusion en cours');
+      var back = this.merging.headId;
+      var prevTree = this.headTree();
+      var prevIndex = clone(this.index);
+      this.merging = null;
+      this.branches[this.head] = back;
+      this.checkoutTree(back, prevTree, prevIndex);
+      return ok('Fusion annulée.');
+    }
+    var name = args.filter(function (a) { return a.charAt(0) !== '-'; })[0];
+    if (!name) return err('git merge : précisez une branche');
+    if (this.merging) return err('error: une fusion est déjà en cours (utilisez « git commit » ou « git merge --abort »)');
+    if (!has(this.branches, name)) return err('merge : « ' + name + ' » — branche inconnue');
+    var targetId = this.branches[name];
+    if (!targetId) return err('merge : la branche « ' + name + ' » n\'a aucun commit');
+    return this.mergeInto(targetId, name);
+  };
+
+  /* ------------------------------------------------- GitHub et dépôts distants */
+
+  GitEngine.prototype.cmdRemote = function (args) {
+    var self = this;
+    var sub = args[0];
+
+    if (!args.length) {
+      var names = Object.keys(this.remotes);
+      if (!names.length) return { lines: [line('(aucun dépôt distant configuré)', 'muted')] };
+      return { lines: names.map(function (n) { return line(n, 'out'); }) };
+    }
+
+    if (sub === '-v' || sub === '--verbose') {
+      var out = [];
+      Object.keys(this.remotes).forEach(function (n) {
+        var r = self.remotes[n];
+        out.push(line(n + '\t' + r.url + ' (fetch)', 'out'));
+        out.push(line(n + '\t' + r.url + ' (push)', 'out'));
+      });
+      if (!out.length) out.push(line('(aucun dépôt distant configuré)', 'muted'));
+      return { lines: out };
+    }
+
+    if (sub === 'add') {
+      var name = args[1];
+      var url = args[2];
+      if (!name || !url) return err('usage : git remote add <nom> <url>');
+      if (this.addRemote(name, url) === null) {
+        return err('error: le dépôt distant « ' + name + ' » existe déjà.');
+      }
+      return {
+        lines: [
+          line('Dépôt distant « ' + name + ' » ajouté :', 'ok'),
+          line('  ' + url + ' (fetch)', 'muted'),
+          line('  ' + url + ' (push)', 'muted')
+        ]
+      };
+    }
+
+    if (sub === 'remove' || sub === 'rm') {
+      var toRemove = args[1];
+      if (!toRemove || !has(this.remotes, toRemove)) {
+        return err('error: aucun dépôt distant nommé « ' + (toRemove || '') + ' ».');
+      }
+      delete this.remotes[toRemove];
+      Object.keys(this.remoteRefs).forEach(function (ref) {
+        if (ref.indexOf(toRemove + '/') === 0) delete self.remoteRefs[ref];
+      });
+      Object.keys(this.upstream).forEach(function (b) {
+        if (self.upstream[b].indexOf(toRemove + '/') === 0) delete self.upstream[b];
+      });
+      return ok('Dépôt distant « ' + toRemove + ' » supprimé.');
+    }
+
+    if (sub === 'get-url') {
+      var rn = args[1];
+      if (!rn || !has(this.remotes, rn)) return err('error: aucun dépôt distant nommé « ' + (rn || '') + ' ».');
+      return ok(this.remotes[rn].url);
+    }
+
+    if (has(this.remotes, sub)) {
+      return { lines: [line(this.remotes[sub].url, 'out')] };
+    }
+
+    return err('git remote : sous-commande inconnue « ' + sub + ' ».');
+  };
+
+  GitEngine.prototype.cmdPush = function (args) {
+    var setUpstream = args.indexOf('-u') !== -1 || args.indexOf('--set-upstream') !== -1;
+    var force = args.indexOf('-f') !== -1 || args.indexOf('--force') !== -1;
+    var pos = args.filter(function (a) { return a.charAt(0) !== '-'; });
+    var remoteName = pos[0] || 'origin';
+    var refspec = pos[1] || this.head;
+    var parts = refspec.split(':');
+    var branch = parts[0] || this.head;
+    var remoteBranch = parts[1] || branch;
+
+    if (!has(this.remotes, remoteName)) {
+      return {
+        lines: [
+          line('fatal : « ' + remoteName + ' » ne ressemble pas à un dépôt distant.', 'err'),
+          line('Ajoute-le avec : git remote add ' + remoteName + ' <url>', 'muted')
+        ]
+      };
+    }
+    if (!has(this.branches, branch)) {
+      return err('error: la branche locale « ' + branch + ' » n\'existe pas.');
+    }
+    var localId = this.branches[branch];
+    if (!localId) return err('error: la branche « ' + branch + ' » n\'a aucun commit à envoyer.');
+
+    var remote = this.remotes[remoteName];
+    var remoteId = remote.branches[remoteBranch];
+
+    if (remoteId && !this.isAncestor(remoteId, localId) && !force) {
+      return {
+        lines: [
+          line(' ! [rejeté]        ' + branch + ' -> ' + remoteBranch + ' (non-fast-forward)', 'err'),
+          line('error: la mise à jour a été rejetée car le dépôt distant contient', 'err'),
+          line('des commits que tu n\'as pas encore récupérés.', 'err'),
+          line('Astuce : git pull ' + remoteName + ' ' + remoteBranch + ' puis réessaie.', 'muted')
+        ]
+      };
+    }
+
+    this.copyCommitsToRemote(remote, localId);
+    remote.branches[remoteBranch] = localId;
+    this.remoteRefs[remoteName + '/' + remoteBranch] = localId;
+    if (setUpstream) this.upstream[branch] = remoteName + '/' + remoteBranch;
+
+    var lines = [line('Vers ' + remoteHost(remote.url), 'muted')];
+    if (!remoteId) {
+      lines.push(line(' * [nouvelle branche]  ' + branch + ' -> ' + remoteBranch, 'ok'));
+    } else if (remoteId === localId) {
+      lines.push(line('Tout est à jour.', 'muted'));
+    } else {
+      lines.push(line('   ' + short(remoteId) + '..' + short(localId) + '  ' +
+        branch + ' -> ' + remoteBranch, 'ok'));
+    }
+    if (setUpstream) {
+      lines.push(line('La branche « ' + branch + ' » est configurée pour suivre « ' +
+        remoteName + '/' + remoteBranch + ' ».', 'ok'));
+    }
+    return { lines: lines };
+  };
+
+  GitEngine.prototype.cmdFetch = function (args) {
+    var self = this;
+    var pos = args.filter(function (a) { return a.charAt(0) !== '-'; });
+    var remoteName = pos[0] || 'origin';
+    if (!has(this.remotes, remoteName)) {
+      return {
+        lines: [
+          line('fatal : « ' + remoteName + ' » ne ressemble pas à un dépôt distant.', 'err'),
+          line('Ajoute-le avec : git remote add ' + remoteName + ' <url>', 'muted')
+        ]
+      };
+    }
+    var remote = this.remotes[remoteName];
+    var before = {};
+    Object.keys(remote.branches).forEach(function (b) {
+      before[b] = self.remoteRefs[remoteName + '/' + b] || null;
+    });
+    this.importRemote(remote);
+
+    var lines = [line('Depuis ' + remoteHost(remote.url), 'muted')];
+    var changed = 0;
+    Object.keys(remote.branches).sort().forEach(function (b) {
+      var id = remote.branches[b];
+      var old = before[b];
+      if (old === id) return;
+      changed++;
+      if (!old) {
+        lines.push(line(' * [nouvelle branche] ' + b + ' -> ' + remoteName + '/' + b, 'ok'));
+      } else {
+        lines.push(line('   ' + short(old) + '..' + short(id) + '  ' +
+          b + ' -> ' + remoteName + '/' + b, 'ok'));
+      }
+    });
+    if (!changed) lines.push(line('Tout est à jour.', 'muted'));
+    return { lines: lines };
+  };
+
+  GitEngine.prototype.cmdPull = function (args) {
+    var pos = args.filter(function (a) { return a.charAt(0) !== '-'; });
+    var remoteName = pos[0] || 'origin';
+    var branch = pos[1] || this.head;
+    if (!has(this.remotes, remoteName)) {
+      return {
+        lines: [
+          line('fatal : « ' + remoteName + ' » ne ressemble pas à un dépôt distant.', 'err'),
+          line('Ajoute-le avec : git remote add ' + remoteName + ' <url>', 'muted')
+        ]
+      };
+    }
+    var remote = this.remotes[remoteName];
+    if (!remote.branches[branch]) {
+      return err('fatal : la branche distante « ' + remoteName + '/' + branch + ' » est introuvable.');
+    }
+    this.importRemote(remote);
+    var result = this.mergeInto(remote.branches[branch], remoteName + '/' + branch);
+    result.lines.unshift(line('Depuis ' + remoteHost(remote.url), 'muted'));
+    return result;
+  };
+
+  GitEngine.prototype.cmdClone = function (args) {
+    var pos = args.filter(function (a) { return a.charAt(0) !== '-'; });
+    var url = pos[0];
+    if (!url) return err('usage : git clone <url>');
+    if (this.initialized) {
+      return {
+        lines: [
+          line('fatal : la destination « recipe-book » existe déjà et n\'est pas un dépôt vide.', 'err'),
+          line('Le clone sert à récupérer un projet existant dans un dossier vide.', 'muted')
+        ]
+      };
+    }
+    var source = this.cloneSource;
+    if (!source || (source.url && normalizeUrl(source.url) !== normalizeUrl(url))) {
+      return {
+        lines: [
+          line('fatal : dépôt distant introuvable : ' + url, 'err'),
+          line('Dans GitQuest, utilise l\'URL indiquée par la mission.', 'muted')
+        ]
+      };
+    }
+
+    var mainId = source.branches.main || null;
+    this.initialized = true;
+    this.head = 'main';
+    this.branches = { main: mainId };
+    this.byId = {};
+    var self = this;
+    Object.keys(source.commits).forEach(function (id) {
+      self.byId[id] = source.commits[id];
+    });
+    this.commits = Object.keys(this.byId).map(function (id) { return self.byId[id]; });
+    this.work = clone(this.treeOf(mainId));
+    this.index = {};
+    this.remotes = {
+      origin: {
+        name: 'origin',
+        url: url,
+        branches: clone(source.branches),
+        commits: source.commits
+      }
+    };
+    this.remoteRefs = {};
+    Object.keys(source.branches).forEach(function (b) {
+      if (source.branches[b]) self.remoteRefs['origin/' + b] = source.branches[b];
+    });
+    this.upstream = { main: 'origin/main' };
+
+    var count = Object.keys(this.byId).length;
+    return {
+      lines: [
+        line('Clonage dans « recipe-book »…', 'muted'),
+        line('remote: Énumération des objets: ' + count + ', fait.', 'muted'),
+        line('Réception d\'objets: 100% (' + count + '/' + count + '), fait.', 'muted'),
+        line('Dépôt cloné depuis ' + remoteHost(url) + '.', 'ok'),
+        line('La branche « main » est configurée pour suivre « origin/main ».', 'ok')
+      ]
+    };
+  };
+
+  /* --------------------------------------------------------------- GitHub CLI */
+
+  GitEngine.prototype.gh = function (args) {
+    var sub = args[0];
+    if (!sub || sub === 'help' || sub === '--help') {
+      return {
+        lines: [
+          line('Commandes GitHub simulées :', 'head'),
+          line('  gh repo view', 'out'),
+          line('  gh pr create [--title "titre"] [--head branche] [--base main]', 'out'),
+          line('  gh pr list', 'out'),
+          line('  gh pr view <numéro>', 'out'),
+          line('  gh pr merge <numéro> [--squash]', 'out'),
+          line('  gh pr close <numéro>', 'out')
+        ]
+      };
+    }
+    if (!this.initialized) return err('fatal : ce n\'est pas un dépôt git.');
+    if (sub === 'repo') return this.ghRepo(args.slice(1));
+    if (sub === 'pr') return this.ghPr(args.slice(1));
+    return err('gh : commande inconnue « ' + sub + ' ». Tapez « gh help ».');
+  };
+
+  GitEngine.prototype.ghRepo = function (args) {
+    var sub = args[0] || 'view';
+    if (sub !== 'view') return err('gh repo : seule la commande « view » est simulée.');
+    var repo = this.githubRepoName();
+    var origin = this.remotes.origin;
+    var open = this.github.pullRequests.filter(function (p) { return p.state === 'open'; }).length;
+    var merged = this.github.pullRequests.filter(function (p) { return p.state === 'merged'; }).length;
+    var branches = origin ? Object.keys(origin.branches) : [];
+    var lines = [
+      line(repo, 'head'),
+      line('https://github.com/' + repo, 'muted'),
+      line('Visibilité : public', 'muted'),
+      line('Dépôt distant : ' + (origin ? origin.url : 'aucun'), 'out'),
+      line('Branches distantes : ' + (branches.length ? branches.join(', ') : 'aucune'), 'out'),
+      line('Pull requests : ' + open + ' ouverte(s), ' + merged + ' fusionnée(s)', 'out')
+    ];
+    return { lines: lines };
+  };
+
+  GitEngine.prototype.ghPr = function (args) {
+    var self = this;
+    var sub = args[0];
+    var rest = args.slice(1);
+    var repo = this.githubRepoName();
+    var origin = this.remotes.origin;
+
+    function needRemote() {
+      return {
+        lines: [
+          line('error: aucun dépôt distant « origin ».', 'err'),
+          line('Configure-le avec : git remote add origin <url>', 'muted')
+        ]
+      };
+    }
+
+    if (sub === 'create') {
+      if (!origin) return needRemote();
+      var parsed = parseFlags(rest);
+      var head = parsed.values.head || this.head;
+      var base = parsed.values.base || 'main';
+      var title = parsed.values.title || 'Mise à jour de ' + head;
+
+      if (!origin.branches[head]) {
+        return {
+          lines: [
+            line('error: la branche « ' + head + ' » n\'existe pas sur le dépôt distant.', 'err'),
+            line('Pousse-la d\'abord : git push -u origin ' + head, 'muted')
+          ]
+        };
+      }
+      if (!origin.branches[base]) {
+        return err('error: la branche de base « ' + base + ' » n\'existe pas sur le dépôt distant.');
+      }
+      if (head === base) return err('error: la branche source et la branche de base sont identiques.');
+      var duplicate = this.github.pullRequests.some(function (p) {
+        return p.state === 'open' && p.head === head && p.base === base;
+      });
+      if (duplicate) return err('Une pull request ouverte existe déjà pour « ' + head + ' » → « ' + base + ' ».');
+
+      var number = this.github.nextNumber++;
+      var pr = {
+        number: number,
+        title: title,
+        head: head,
+        base: base,
+        state: 'open',
+        url: 'https://github.com/' + repo + '/pull/' + number
+      };
+      this.github.pullRequests.push(pr);
+      return {
+        lines: [
+          line('Création de la pull request pour ' + repo + '…', 'muted'),
+          line('#' + number + ' ' + title, 'ok'),
+          line(pr.url, 'file'),
+          line('Astuce : gh pr merge ' + number + ' pour la fusionner.', 'muted')
+        ]
+      };
+    }
+
+    if (sub === 'list') {
+      if (!this.github.pullRequests.length) return { lines: [line('Aucune pull request.', 'muted')] };
+      var lines = [line('N°   État      Branche                         Titre', 'head')];
+      this.github.pullRequests.forEach(function (p) {
+        var state = p.state === 'open' ? 'ouverte' : p.state === 'merged' ? 'fusionnée' : 'fermée';
+        var branch = p.head + ' → ' + p.base;
+        lines.push(line('#' + String(p.number).padEnd(3) + ' ' + state.padEnd(9) + ' ' +
+          branch.padEnd(30) + ' ' + p.title, p.state === 'open' ? 'out' : 'muted'));
+      });
+      return { lines: lines };
+    }
+
+    if (sub === 'view') {
+      var num = parseInt(String(rest[0] || '').replace('#', ''), 10);
+      var found = this.github.pullRequests.filter(function (p) { return p.number === num; })[0];
+      if (!found) return err('error: aucune pull request #' + (isNaN(num) ? '?' : num) + '.');
+      return {
+        lines: [
+          line('#' + found.number + ' ' + found.title, 'head'),
+          line('État : ' + found.state, found.state === 'merged' ? 'ok' : 'out'),
+          line(found.head + ' → ' + found.base, 'branch'),
+          line(found.url, 'muted')
+        ]
+      };
+    }
+
+    if (sub === 'merge') {
+      if (!origin) return needRemote();
+      var parsedMerge = parseFlags(rest);
+      var n = parseInt(String(parsedMerge.positional[0] || '').replace('#', ''), 10);
+      var pr = this.github.pullRequests.filter(function (p) { return p.number === n; })[0];
+      if (!pr) return err('error: aucune pull request #' + (isNaN(n) ? '?' : n) + '.');
+      if (pr.state === 'merged') return err('La pull request #' + n + ' est déjà fusionnée.');
+      if (pr.state === 'closed') return err('La pull request #' + n + ' est fermée.');
+
+      var baseId = origin.branches[pr.base];
+      var headId = origin.branches[pr.head];
+      if (!baseId || !headId) return err('error: branches distantes introuvables pour cette pull request.');
+
+      var mergeId = null;
+      if (this.isAncestor(headId, baseId)) {
+        mergeId = baseId;
+      } else if (this.isAncestor(baseId, headId)) {
+        origin.branches[pr.base] = headId;
+        this.remoteRefs['origin/' + pr.base] = headId;
+        mergeId = headId;
+      } else {
+        var baseTree = this.treeOf(this.mergeBase(baseId, headId));
+        var result = mergeTrees(baseTree, this.treeOf(baseId), this.treeOf(headId), pr.head);
+        if (result.conflicts.length) {
+          return {
+            lines: [
+              line('✖ La pull request #' + n + ' ne peut pas être fusionnée.', 'err'),
+              line('Conflits dans : ' + result.conflicts.join(', '), 'err'),
+              line('Résous-les dans une branche locale, pousse la correction, puis réessaie.', 'muted')
+            ]
+          };
+        }
+        var tree = {};
+        Object.keys(result.tree).forEach(function (p) {
+          if (result.tree[p] !== undefined) tree[p] = result.tree[p];
+        });
+        var message = parsedMerge.flags.squash
+          ? pr.title + ' (#' + n + ')'
+          : 'Fusion de la pull request #' + n + ' : ' + pr.title;
+        var parents = parsedMerge.flags.squash ? [baseId] : [baseId, headId];
+        var commit = this.detachedCommit(message, tree, parents);
+        this.storeRemoteCommit(origin, commit);
+        origin.branches[pr.base] = commit.id;
+        this.remoteRefs['origin/' + pr.base] = commit.id;
+        mergeId = commit.id;
+      }
+
+      pr.state = 'merged';
+      pr.mergeCommit = mergeId;
+      return {
+        lines: [
+          line('✔ Pull request #' + n + ' fusionnée dans « ' + pr.base + ' ».', 'ok'),
+          line('Commit de fusion : ' + short(mergeId), 'muted'),
+          line('Pense à récupérer la fusion en local : git pull origin ' + pr.base, 'muted')
+        ]
+      };
+    }
+
+    if (sub === 'close') {
+      var closeNum = parseInt(String(rest[0] || '').replace('#', ''), 10);
+      var closePr = this.github.pullRequests.filter(function (p) { return p.number === closeNum; })[0];
+      if (!closePr) return err('error: aucune pull request #' + (isNaN(closeNum) ? '?' : closeNum) + '.');
+      if (closePr.state !== 'open') return err('Cette pull request n\'est pas ouverte.');
+      closePr.state = 'closed';
+      return ok('Pull request #' + closeNum + ' fermée.');
+    }
+
+    return err('gh pr : sous-commande inconnue. Utilise create, list, view, merge ou close.');
   };
 
   GitEngine.prototype.cmdReset = function (args) {
@@ -1258,6 +1956,19 @@
       ['git reset --hard HEAD~1', 'revenir au commit précédent'],
       ['git restore <fichier>', 'annuler des modifications locales'],
       ['git show <ref>', 'afficher un commit'],
+      ['', 'GitHub et dépôts distants'],
+      ['git remote add origin <url>', 'relier le dépôt à GitHub'],
+      ['git remote -v', 'voir les dépôts distants'],
+      ['git push -u origin main', 'publier et suivre la branche'],
+      ['git push', 'publier les nouveaux commits'],
+      ['git fetch', 'récupérer sans fusionner'],
+      ['git pull', 'récupérer et fusionner'],
+      ['git clone <url>', 'copier un dépôt distant'],
+      ['gh repo view', 'voir le dépôt GitHub'],
+      ['gh pr create --title "..."', 'ouvrir une pull request'],
+      ['gh pr list / view <n>', 'lister / détailler les pull requests'],
+      ['gh pr merge <n> [--squash]', 'fusionner une pull request'],
+      ['gh pr close <n>', 'fermer une pull request'],
       ['', 'Simulateur'],
       ['ls / cat <fichier>', 'lister / lire les fichiers'],
       ['edit <fichier> "contenu"', 'remplacer un fichier (\\n = nouvelle ligne)'],

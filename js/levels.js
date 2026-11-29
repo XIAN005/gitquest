@@ -17,6 +17,7 @@
   }
 
   var BASE = readme('## Recettes\n\n- Crêpes\n');
+  var GITHUB_URL = 'https://github.com/joueur/recipe-book.git';
 
   function initRepo(e, files) {
     e.reset();
@@ -29,6 +30,15 @@
   function commitAll(e, message) {
     e.run('git add .');
     e.run('git commit -m "' + message + '"');
+  }
+
+  function githubReady(e) {
+    initRepo(e, { 'README.md': BASE });
+    commitAll(e, 'Crée le carnet de recettes');
+    e.work['README.md'] = readme('## Recettes\n\n- Crêpes\n- Soupe à la tomate\n');
+    commitAll(e, 'Ajoute la soupe à la tomate');
+    e.seedRemote('origin', GITHUB_URL);
+    e.upstream.main = 'origin/main';
   }
 
   function commitCount(e) {
@@ -315,8 +325,167 @@
         var content = tree(e)['README.md'] || '';
         return commitCount(e) === 2 && content.indexOf('Gâteau') === -1;
       }
+    },
+    {
+      id: 'remote',
+      title: 'Le pont vers GitHub',
+      story: 'Ton carnet vit pour l\'instant uniquement sur ton ordinateur. Pour le ' +
+        'sauvegarder et le partager, tu vas le relier à un dépôt GitHub. Git appelle ' +
+        'ce serveur un « remote » (dépôt distant).',
+      objective: 'Ajoute le dépôt distant « origin » avec l\'URL ' + GITHUB_URL + '.',
+      hint: '« git remote add origin ' + GITHUB_URL + ' » — origin est le nom ' +
+        'traditionnel du dépôt principal.',
+      solution: ['git remote add origin ' + GITHUB_URL],
+      lesson: 'Un remote est un simple raccourci vers une URL. « origin » n\'a rien de ' +
+        'magique : c\'est le nom que l\'on donne par convention au dépôt d\'origine. ' +
+        '« git remote -v » affiche les adresses enregistrées.',
+      setup: function (e) {
+        initRepo(e, { 'README.md': BASE });
+        commitAll(e, 'Crée le carnet de recettes');
+        e.work['README.md'] = readme('## Recettes\n\n- Crêpes\n- Soupe à la tomate\n');
+        commitAll(e, 'Ajoute la soupe à la tomate');
+      },
+      check: function (e) {
+        return !!e.remotes.origin &&
+          /recipe-book(\.git)?$/.test(e.remotes.origin.url);
+      }
+    },
+    {
+      id: 'push',
+      title: 'Publier son travail',
+      story: 'Le pont est construit, mais GitHub ne connaît encore aucun de tes commits. ' +
+        'Il faut pousser la branche main vers le serveur et lui dire de suivre son ' +
+        'homologue distante.',
+      objective: 'Publie main sur origin et configure le suivi avec git push -u origin main.',
+      hint: '« git push -u origin main » — le -u enregistre le lien entre main et origin/main.',
+      solution: ['git push -u origin main'],
+      lesson: 'git push envoie tes commits locaux vers GitHub. -u (--set-upstream) évite ' +
+        'de répéter « origin main » ensuite : un simple « git push » suffira. ' +
+        '« git status » compare alors ta branche à sa version distante.',
+      setup: function (e) {
+        initRepo(e, { 'README.md': BASE });
+        commitAll(e, 'Crée le carnet de recettes');
+        e.work['README.md'] = readme('## Recettes\n\n- Crêpes\n- Soupe à la tomate\n');
+        commitAll(e, 'Ajoute la soupe à la tomate');
+        e.addRemote('origin', GITHUB_URL);
+      },
+      check: function (e) {
+        if (!e.remotes.origin || !e.remotes.origin.branches.main) return false;
+        if (e.upstream.main !== 'origin/main') return false;
+        return e.remotes.origin.branches.main === e.branches.main;
+      }
+    },
+    {
+      id: 'clone',
+      title: 'Ramener une copie',
+      story: 'Changement de décor : ton amie a déjà publié son carnet sur GitHub. ' +
+        'Tu n\'as pas encore de dossier local. La commande clone va télécharger le ' +
+        'projet ET son histoire, puis connecter automatiquement ta copie à origin.',
+      objective: 'Clone le dépôt ' + GITHUB_URL + ' dans le dossier courant.',
+      hint: '« git clone ' + GITHUB_URL + ' » — inutile de faire git init avant : ' +
+        'clone s\'en occupe.',
+      solution: ['git clone ' + GITHUB_URL],
+      lesson: 'git clone = télécharger les commits + créer une copie de travail + ' +
+        'ajouter le remote origin + configurer le suivi de la branche par défaut. ' +
+        'C\'est la première commande à utiliser pour rejoindre un projet existant.',
+      setup: function (e) {
+        initRepo(e, { 'README.md': BASE });
+        commitAll(e, 'Crée le carnet de recettes');
+        e.work['README.md'] = readme('## Recettes\n\n- Crêpes\n- Soupe à la tomate\n');
+        commitAll(e, 'Ajoute la soupe à la tomate');
+        var snap = e.snapshot();
+        e.reset();
+        e.cloneSource = { url: GITHUB_URL, branches: snap.branches, commits: snap.commits };
+      },
+      check: function (e) {
+        if (!e.initialized || !e.remotes.origin) return false;
+        if (e.upstream.main !== 'origin/main') return false;
+        if (e.currentLog().length < 2) return false;
+        return (tree(e)['README.md'] || '').indexOf('Soupe') !== -1;
+      }
+    },
+    {
+      id: 'pull',
+      title: 'Le travail des autres',
+      story: 'Pendant que tu travaillais, un collaborateur a ajouté une recette ' +
+        'directement sur GitHub. Ton dépôt local est maintenant en retard. Il faut ' +
+        'récupérer ses commits et les fusionner dans ta branche main.',
+      objective: 'Récupère et intègre les changements distants avec git pull origin main.',
+      hint: '« git pull origin main » — Git télécharge puis fusionne origin/main dans main.',
+      solution: ['git pull origin main'],
+      lesson: 'git pull = git fetch (télécharger les commits) + git merge (les intégrer). ' +
+        'Si les deux côtés ont modifié le même fichier, un conflit peut apparaître. ' +
+        '« git fetch » seul permet de regarder avant de fusionner.',
+      setup: function (e) {
+        githubReady(e);
+        e.remoteCommit('origin', 'main', 'Ajoute la tarte au citron', {
+          'README.md': readme('## Recettes\n\n- Crêpes\n- Soupe à la tomate\n- Tarte au citron\n')
+        });
+      },
+      check: function (e, ctx) {
+        if (!used(ctx, /^git\s+pull\b/)) return false;
+        if (!e.remotes.origin || !e.remotes.origin.branches.main) return false;
+        if (e.statusInfo().clean === false) return false;
+        return e.isAncestor(e.remotes.origin.branches.main, e.branches.main) &&
+          (tree(e)['README.md'] || '').indexOf('Tarte au citron') !== -1;
+      }
+    },
+    {
+      id: 'pull-request',
+      title: 'La pull request',
+      story: 'Dernière étape : proposer une contribution proprement. Tu vas créer une ' +
+        'branche, y ajouter une recette, la pousser sur GitHub, ouvrir une pull request, ' +
+        'la faire fusionner, puis récupérer la fusion en local. C\'est le rituel du ' +
+        'travail collaboratif.',
+      objective: 'Sur une branche « recette-citron », ajoute « - Tarte au citron » au ' +
+        'README, pousse la branche, ouvre une pull request vers main, fusionne-la avec ' +
+        'gh pr merge, puis ramène la fusion dans main avec git pull.',
+      hint: '1) git switch -c recette-citron  2) append README.md "- Tarte au citron\\n"  ' +
+        '3) git add . && git commit -m "Ajoute la tarte au citron"  4) git push -u origin ' +
+        'recette-citron  5) gh pr create --title "Ajoute la tarte au citron" --head ' +
+        'recette-citron --base main  6) gh pr merge 1  7) git switch main && git pull origin main',
+      solution: [
+        'git switch -c recette-citron',
+        'append README.md "- Tarte au citron\\n"',
+        'git add .',
+        'git commit -m "Ajoute la tarte au citron"',
+        'git push -u origin recette-citron',
+        'gh pr create --title "Ajoute la tarte au citron" --head recette-citron --base main',
+        'gh pr merge 1',
+        'git switch main',
+        'git pull origin main'
+      ],
+      lesson: 'Une pull request est une demande de fusion entre deux branches distantes. ' +
+        'Elle permet de relire, discuter et tester avant d\'intégrer. Une fois fusionnée ' +
+        'sur GitHub, ton main local doit faire « git pull » pour récupérer le résultat.',
+      setup: function (e) {
+        githubReady(e);
+      },
+      check: function (e) {
+        var pr = e.github.pullRequests.filter(function (p) {
+          return p.head === 'recette-citron' && p.base === 'main';
+        })[0];
+        if (!pr || pr.state !== 'merged') return false;
+        if (!e.remotes.origin) return false;
+        if (e.statusInfo().clean === false) return false;
+        var remoteMain = e.remotes.origin.branches.main;
+        if (!remoteMain || !e.isAncestor(remoteMain, e.branches.main)) return false;
+        return (tree(e)['README.md'] || '').indexOf('Tarte au citron') !== -1;
+      }
     }
   ];
+
+  var THEMES = {
+    init: 'Bases', status: 'Bases', add: 'Bases', commit: 'Bases',
+    log: 'Bases', diff: 'Bases',
+    branch: 'Branches', parallel: 'Branches', merge: 'Branches',
+    conflict: 'Branches', reset: 'Réparer',
+    remote: 'GitHub', push: 'GitHub', clone: 'GitHub', pull: 'GitHub',
+    'pull-request': 'Pull request'
+  };
+  levels.forEach(function (level) {
+    level.theme = THEMES[level.id] || 'Bases';
+  });
 
   var sandbox = {
     id: 'sandbox',
@@ -324,8 +493,10 @@
     story: 'Un petit dépôt avec deux branches divergentes. Rien à réussir ici : ' +
       'explore, casse, répare. C\'est en manipulant qu\'on apprend.',
     objective: 'Libre : essaie git log --all --graph, crée une branche, fusionne, ' +
-      'puis annule avec git reset. Tape « help » si besoin.',
-    hint: 'Utilise l\'aide-mémoire à gauche, ou tape « help » dans le terminal.',
+      'publie avec git push, puis simule une pull request avec gh pr create. ' +
+      'Tape « help » si besoin.',
+    hint: 'Utilise l\'aide-mémoire à gauche, ou tape « help » dans le terminal. ' +
+      'Le dépôt origin est déjà configuré : essaie « git status », « git push » et « gh repo view ».',
     solution: [],
     lesson: '',
     setup: function (e) {
@@ -338,6 +509,8 @@
       e.work['README.md'] = readme('## Recettes\n\n- Crêpes\n- Soupe à la tomate\n- Tarte au citron\n');
       commitAll(e, 'Essaie la tarte au citron');
       e.run('git switch main');
+      e.seedRemote('origin', GITHUB_URL);
+      e.upstream.main = 'origin/main';
     },
     check: function () { return false; }
   };
@@ -373,6 +546,31 @@
         { cmd: 'git reset --soft HEAD~1', desc: 'annuler un commit, garder les fichiers' },
         { cmd: 'git reset --hard HEAD~1', desc: 'revenir au commit précédent' },
         { cmd: 'git merge --abort', desc: 'abandonner une fusion' }
+      ]
+    },
+    {
+      title: 'GitHub',
+      items: [
+        { cmd: 'git remote add origin <url>', desc: 'relier un dépôt distant' },
+        { cmd: 'git remote -v', desc: 'afficher les dépôts distants' },
+        { cmd: 'git push -u origin main', desc: 'publier et suivre main' },
+        { cmd: 'git push', desc: 'envoyer les nouveaux commits' },
+        { cmd: 'git fetch', desc: 'télécharger sans fusionner' },
+        { cmd: 'git pull', desc: 'télécharger et fusionner' },
+        { cmd: 'git clone <url>', desc: 'copier un dépôt existant' },
+        { cmd: 'git branch -r', desc: 'lister les branches distantes' }
+      ]
+    },
+    {
+      title: 'Pull requests',
+      items: [
+        { cmd: 'gh repo view', desc: 'voir le dépôt GitHub' },
+        { cmd: 'gh pr create --title "..." --head <branche>', desc: 'ouvrir une pull request' },
+        { cmd: 'gh pr list', desc: 'lister les pull requests' },
+        { cmd: 'gh pr view <n>', desc: 'détailler une pull request' },
+        { cmd: 'gh pr merge <n>', desc: 'fusionner une pull request' },
+        { cmd: 'gh pr merge <n> --squash', desc: 'fusionner en un seul commit' },
+        { cmd: 'gh pr close <n>', desc: 'fermer sans fusionner' }
       ]
     },
     {

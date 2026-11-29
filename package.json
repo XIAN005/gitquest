@@ -1,11 +1,16 @@
 {
   "name": "gitquest",
-  "version": "1.0.0",
-  "description": "Un jeu de terminal, dans le navigateur, pour apprendre Git pas à pas.",
+  "version": "2.0.0",
+  "description": "Un jeu de terminal, dans le navigateur ou en CLI, pour apprendre Git et GitHub pas à pas.",
   "private": true,
   "scripts": {
-    "test": "node --test tests/engine.test.js",
-    "start": "python3 -m http.server 8080"
+    "test": "node --test tests/engine.test.js tests/remote.test.js tests/cli.test.js",
+    "start": "python3 -m http.server 8080",
+    "play": "node cli.js",
+    "cli": "node cli.js"
+  },
+  "bin": {
+    "gitquest": "./cli.js"
   },
   "keywords": [
     "git",

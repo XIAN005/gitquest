@@ -256,6 +256,12 @@ kbd {
 }
 .badge-level { color: var(--blue); background: var(--blue-soft); border: 1px solid rgba(88, 166, 255, 0.28); }
 .badge-xp { color: #e3b341; background: rgba(210, 153, 34, 0.1); border: 1px solid rgba(210, 153, 34, 0.25); }
+.badge-theme { border: 1px solid var(--border-soft); background: var(--panel-2); color: var(--muted); }
+.badge-theme.theme-bases { color: var(--blue); border-color: rgba(88, 166, 255, 0.28); background: var(--blue-soft); }
+.badge-theme.theme-branches { color: var(--green); border-color: rgba(63, 185, 80, 0.3); background: rgba(63, 185, 80, 0.08); }
+.badge-theme.theme-reparer { color: var(--orange); border-color: rgba(219, 109, 40, 0.3); background: rgba(219, 109, 40, 0.08); }
+.badge-theme.theme-github { color: var(--purple); border-color: rgba(188, 140, 255, 0.3); background: rgba(188, 140, 255, 0.08); }
+.badge-theme.theme-pull-request { color: #39c5cf; border-color: rgba(57, 197, 207, 0.3); background: rgba(57, 197, 207, 0.08); }
 
 .mission-panel h2 {
   font-size: 21px;
@@ -620,6 +626,9 @@ kbd {
 .branch-chip:hover { border-color: var(--border); color: var(--text); }
 .branch-chip.is-head { color: #f0f6fc; border-color: rgba(188, 140, 255, 0.4); background: rgba(188, 140, 255, 0.08); }
 .branch-chip .chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+.branch-chip.remote { border-style: dashed; color: var(--dim); }
+.branch-chip.remote:hover { color: var(--purple); border-color: rgba(188, 140, 255, 0.35); }
+.branch-chip .chip-remote { background: var(--purple); opacity: 0.8; }
 
 .files-panel {
   flex: 0 1 auto;
@@ -666,6 +675,146 @@ kbd {
 .file-status.untracked { color: var(--dim); }
 .file-name { color: #c9d1d9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-name.dir { color: var(--muted); }
+
+/* --------------------------------------------------------------- GitHub */
+
+.github-panel {
+  flex: 0 1 auto;
+  min-height: 124px;
+  max-height: 34%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.gh-state {
+  font-size: 9px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--dim);
+  border: 1px solid var(--border-soft);
+  border-radius: 99px;
+  padding: 2px 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.gh-state::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.gh-state.gh-online { color: var(--green); border-color: rgba(63, 185, 80, 0.3); }
+.gh-state.gh-clone { color: var(--blue); border-color: rgba(88, 166, 255, 0.3); }
+
+.github-body {
+  padding: 10px 12px 12px;
+  overflow-y: auto;
+  font-size: 11px;
+  min-height: 0;
+}
+
+.gh-empty { color: var(--dim); font-size: 11px; line-height: 1.5; margin: 0 0 8px; }
+
+.gh-command {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  padding: 7px 8px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gh-command span { color: var(--green); margin-right: 6px; }
+.gh-command:hover { color: var(--text); border-color: var(--blue); }
+
+.gh-repo { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
+.gh-repo-icon { color: var(--purple); font-size: 13px; line-height: 1.2; }
+.gh-repo strong { display: block; color: #e6edf3; font-size: 11.5px; font-weight: 650; }
+.gh-url {
+  display: block;
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 190px;
+}
+
+.gh-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 5px 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.gh-sync { font-size: 9.5px; padding: 1px 6px; border-radius: 99px; white-space: nowrap; }
+.gh-sync.is-clean { color: var(--green); background: rgba(63, 185, 80, 0.1); }
+.gh-sync.is-behind { color: var(--orange); background: rgba(219, 109, 40, 0.1); }
+.gh-sync.is-muted { color: var(--dim); }
+
+.gh-branches { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 7px; }
+.gh-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px dashed var(--border);
+  border-radius: 99px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.gh-branch:hover { color: var(--purple); border-color: rgba(188, 140, 255, 0.4); }
+.gh-branch-icon { color: var(--purple); }
+
+.gh-prs { margin-top: 9px; border-top: 1px solid var(--border-soft); padding-top: 7px; }
+.gh-prs h4 {
+  margin: 0 0 5px;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--dim);
+}
+.gh-pr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 5px;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 10px;
+}
+.gh-pr:hover { background: rgba(255, 255, 255, 0.04); color: var(--text); }
+.gh-pr-num { font-family: var(--mono); color: var(--blue); flex-shrink: 0; }
+.gh-pr-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gh-pr-state { font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.4px; flex-shrink: 0; }
+.gh-pr.is-open .gh-pr-state { color: var(--green); }
+.gh-pr.is-merged .gh-pr-state { color: var(--purple); }
+.gh-pr.is-closed .gh-pr-state { color: var(--dim); }
 
 /* --------------------------------------------------------------- footer */
 
@@ -895,6 +1044,7 @@ kbd {
   .side-col { grid-area: side; flex-direction: row; max-height: none; }
   .graph-panel { flex: 1.4; }
   .files-panel { flex: 1; max-height: 260px; }
+  .github-panel { flex: 1; max-height: 260px; }
 }
 
 @media (max-width: 900px) {
@@ -910,6 +1060,7 @@ kbd {
   .side-col { flex-direction: column; }
   .graph-panel { min-height: 220px; }
   .files-panel { max-height: 220px; }
+  .github-panel { max-height: 240px; }
 }
 
 @media (max-width: 560px) {

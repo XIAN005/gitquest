@@ -200,6 +200,9 @@
 
   function renderMission(level) {
     el.missionBadge.textContent = sandboxMode ? 'Bac à sable' : 'Mission ' + (state.level + 1);
+    el.missionTheme.textContent = sandboxMode ? 'Libre' : (level.theme || 'Bases');
+    el.missionTheme.className = 'badge badge-theme theme-' +
+      String(level.theme || 'bases').toLowerCase().replace(/[^a-z]+/g, '-');
     el.missionXp.textContent = sandboxMode ? 'Mode libre' : '+' + XP_PER_LEVEL + ' XP';
     el.missionTitle.textContent = level.title;
     el.missionStory.textContent = level.story;
@@ -258,6 +261,7 @@
   function renderAll() {
     renderGraph();
     renderFiles();
+    renderGithub();
     updatePrompt();
     updateProgress();
   }
@@ -270,7 +274,7 @@
     el.progressPercent.textContent = pct + ' %';
     el.progressText.textContent = sandboxMode
       ? 'Mode libre — progression : ' + done + ' / ' + total
-      : 'Mission ' + (state.level + 1) + ' / ' + total;
+      : 'Mission ' + (state.level + 1) + ' / ' + total + ' · ' + done + ' terminée' + (done > 1 ? 's' : '');
     el.xpValue.textContent = done * XP_PER_LEVEL;
   }
 
@@ -398,6 +402,11 @@
         '<span class="chip-dot" style="background:' + color + '"></span>' +
         esc(b.name) + (b.name === g.head ? ' ←' : '') + '</button>';
     });
+    (g.remotes || []).forEach(function (r) {
+      html += '<button type="button" class="branch-chip remote" data-cmd="git log --all --oneline" ' +
+        'title="Branche distante simulée">' +
+        '<span class="chip-dot chip-remote"></span>↗ ' + esc(r.name) + '</button>';
+    });
     el.branchList.innerHTML = html;
   }
 
@@ -456,6 +465,89 @@
     el.fileList.innerHTML = html;
   }
 
+  function renderGithub() {
+    var remote = engine.remotes.origin;
+    var source = engine.cloneSource;
+
+    if (!remote && !engine.initialized && source) {
+      el.githubState.textContent = 'à cloner';
+      el.githubState.className = 'gh-state gh-clone';
+      el.githubBody.innerHTML =
+        '<p class="gh-empty">Un dépôt t\'attend sur GitHub.</p>' +
+        '<button type="button" class="gh-command" data-cmd="git clone ' + esc(source.url) + '">' +
+        '<span>git clone</span>' + esc(source.url) + '</button>';
+      return;
+    }
+
+    if (!remote) {
+      el.githubState.textContent = 'hors ligne';
+      el.githubState.className = 'gh-state';
+      el.githubBody.innerHTML =
+        '<p class="gh-empty">Aucun dépôt distant configuré.</p>' +
+        '<button type="button" class="gh-command" data-cmd="git remote add origin https://github.com/joueur/recipe-book.git">' +
+        '<span>git remote add origin</span>…</button>';
+      return;
+    }
+
+    el.githubState.textContent = 'connecté';
+    el.githubState.className = 'gh-state gh-online';
+
+    var repo = engine.githubRepoName();
+    var localId = engine.currentCommitId();
+    var upstream = engine.upstream[engine.head];
+    var ab = null;
+    if (localId && upstream && engine.remoteRefs[upstream]) {
+      ab = engine.aheadBehind(localId, engine.remoteRefs[upstream]);
+    }
+
+    var html = '<div class="gh-repo"><span class="gh-repo-icon" aria-hidden="true">◉</span>' +
+      '<div><strong>' + esc(repo) + '</strong>' +
+      '<span class="gh-url">' + esc(remote.url.replace(/^https?:\/\//, '')) + '</span></div></div>';
+
+    if (ab) {
+      var sync = !ab.ahead && !ab.behind
+        ? '<span class="gh-sync is-clean">à jour</span>'
+        : '<span class="gh-sync is-behind">' +
+          (ab.ahead ? '↑ ' + ab.ahead : '') +
+          (ab.ahead && ab.behind ? ' · ' : '') +
+          (ab.behind ? '↓ ' + ab.behind : '') + '</span>';
+      html += '<div class="gh-line"><span>' + esc(engine.head) + ' → ' + esc(upstream) + '</span>' +
+        sync + '</div>';
+    } else {
+      html += '<div class="gh-line"><span>Branche ' + esc(engine.head) + '</span>' +
+        '<span class="gh-sync is-muted">pas de suivi</span></div>';
+    }
+
+    var remoteBranches = Object.keys(remote.branches).sort();
+    if (remoteBranches.length) {
+      html += '<div class="gh-branches">';
+      remoteBranches.forEach(function (branch) {
+        html += '<button type="button" class="gh-branch" data-cmd="git log --all --oneline" ' +
+          'title="Voir les commits de ' + esc(branch) + '">' +
+          '<span class="gh-branch-icon" aria-hidden="true">↗</span>origin/' + esc(branch) +
+          '</button>';
+      });
+      html += '</div>';
+    }
+
+    var prs = engine.github.pullRequests;
+    if (prs.length) {
+      html += '<div class="gh-prs"><h4>Pull requests</h4>';
+      prs.forEach(function (pr) {
+        var stateLabel = pr.state === 'open' ? 'ouverte'
+          : pr.state === 'merged' ? 'fusionnée' : 'fermée';
+        html += '<button type="button" class="gh-pr is-' + esc(pr.state) + '" ' +
+          'data-cmd="gh pr view ' + pr.number + '" title="' + esc(pr.title) + '">' +
+          '<span class="gh-pr-num">#' + pr.number + '</span>' +
+          '<span class="gh-pr-title">' + esc(pr.title) + '</span>' +
+          '<span class="gh-pr-state">' + stateLabel + '</span></button>';
+      });
+      html += '</div>';
+    }
+
+    el.githubBody.innerHTML = html;
+  }
+
   /* -------------------------------------------------------------- commandes */
 
   function submitCommand(ev) {
@@ -510,26 +602,38 @@
     var candidates = [];
 
     if (tokens.length <= 1) {
-      candidates = ['git', 'help', 'clear', 'ls', 'cat', 'edit', 'append'].filter(function (c) {
+      candidates = ['git', 'gh', 'help', 'clear', 'ls', 'cat', 'edit', 'append'].filter(function (c) {
         return c.indexOf(partial) === 0;
       });
     } else if (tokens[0] === 'git') {
       var subs = ['init', 'status', 'add', 'commit', 'log', 'diff', 'branch', 'switch',
-        'checkout', 'merge', 'reset', 'restore', 'rm', 'show', 'help'];
+        'checkout', 'merge', 'reset', 'restore', 'rm', 'show', 'remote', 'push', 'pull',
+        'fetch', 'clone', 'help'];
       if (tokens.length === 2) {
         candidates = subs.filter(function (c) { return c.indexOf(partial) === 0; });
       } else {
         var sub = tokens[1];
         var files = engine.getFiles();
         var branches = engine.getBranches().map(function (b) { return b.name; });
-        if (sub === 'switch' || sub === 'checkout' || sub === 'merge' || sub === 'branch') {
+        if (sub === 'switch' || sub === 'checkout' || sub === 'merge' || sub === 'branch' ||
+            sub === 'push' || sub === 'pull') {
           candidates = branches.concat(files);
         } else if (sub === 'add' || sub === 'restore' || sub === 'rm' || sub === 'diff' || sub === 'show') {
           candidates = files.concat(branches);
         } else if (sub === 'reset') {
           candidates = ['HEAD', 'HEAD~1', 'HEAD~2'].concat(branches);
+        } else if (sub === 'remote') {
+          candidates = ['add', 'remove', '-v'];
         }
         candidates = candidates.filter(function (c) { return c.indexOf(partial) === 0; });
+      }
+    } else if (tokens[0] === 'gh') {
+      if (tokens.length === 2) {
+        candidates = ['repo', 'pr', 'help'].filter(function (c) { return c.indexOf(partial) === 0; });
+      } else if (tokens[1] === 'pr' && tokens.length === 3) {
+        candidates = ['create', 'list', 'view', 'merge', 'close'].filter(function (c) {
+          return c.indexOf(partial) === 0;
+        });
       }
     } else if (tokens[0] === 'cat' || tokens[0] === 'edit' || tokens[0] === 'append') {
       candidates = engine.getFiles().filter(function (c) { return c.indexOf(partial) === 0; });
@@ -629,19 +733,19 @@
     openModal(
       '<button class="modal-close" type="button" data-close aria-label="Fermer">✕</button>' +
       '<div class="eyebrow">Bienvenue dans GitQuest</div>' +
-      '<h2>Apprends Git en jouant.</h2>' +
-      '<p>Onze missions pour passer de « c\'est quoi un commit ? » à « je gère un conflit ' +
-      'de fusion ». Tout se passe dans un terminal simulé, sans rien installer.</p>' +
+      '<h2>Apprends Git et GitHub en jouant.</h2>' +
+      '<p>Seize missions pour passer de « c\'est quoi un commit ? » à « je publie une ' +
+      'pull request sur GitHub ». Tout se passe dans un terminal simulé, sans rien installer.</p>' +
       '<div class="modal-cards">' +
       '<div class="modal-card"><span class="mc-icon">⌨️</span><strong>Un vrai terminal</strong>' +
       '<span>git init, add, commit, branch, merge… les vraies commandes.</span></div>' +
-      '<div class="modal-card"><span class="mc-icon">🗺️</span><strong>Des missions</strong>' +
-      '<span>Chaque niveau a un objectif, un indice et une solution.</span></div>' +
+      '<div class="modal-card"><span class="mc-icon">🐙</span><strong>GitHub inclus</strong>' +
+      '<span>remote, push, pull, clone et pull requests, sans compte.</span></div>' +
       '<div class="modal-card"><span class="mc-icon">🌿</span><strong>Un graphe vivant</strong>' +
       '<span>Visualise les commits, les branches et les fusions.</span></div>' +
       '</div>' +
       '<div class="modal-note">💡 Rien n\'est envoyé sur Internet et rien n\'est installé : ' +
-      'le dépôt ~/recipe-book vit dans ton navigateur.</div>' +
+      'le dépôt ~/recipe-book et son GitHub fictif vivent dans ton navigateur.</div>' +
       '<div class="modal-actions">' +
       (hasSave ? '<button class="btn btn-ghost" type="button" data-action="new-game">Nouvelle partie</button>' : '') +
       '<button class="btn btn-primary" type="button" data-action="start">' + label + '</button>' +
@@ -667,6 +771,11 @@
       '<p><strong>Copie de travail</strong> → tes fichiers. <strong>Index</strong> → ce qui ' +
       'part dans le prochain commit. <strong>Dépôt</strong> → l\'historique des commits. ' +
       '<code>git status</code> montre en permanence la frontière entre les trois.</p>' +
+      '<h3 style="font-size:13px;margin:18px 0 6px;color:var(--text)">GitHub et les remotes</h3>' +
+      '<p><code>git remote add origin &lt;url&gt;</code> relie ton dépôt à un serveur. ' +
+      '<code>git push -u origin main</code> publie, <code>git pull</code> récupère, ' +
+      '<code>git clone</code> copie un projet existant. Les commandes <code>gh pr</code> ' +
+      'simulent les pull requests : <code>gh pr create</code>, <code>gh pr merge 1</code>.</p>' +
       '<h3 style="font-size:13px;margin:18px 0 6px;color:var(--text)">Commandes du simulateur</h3>' +
       '<p><code>edit fichier "contenu"</code> remplace un fichier (<code>\\n</code> pour un saut ' +
       'de ligne), <code>append fichier "texte"</code> ajoute à la fin, <code>cat</code> lit, ' +
@@ -707,21 +816,23 @@
     openModal(
       '<button class="modal-close" type="button" data-close aria-label="Fermer">✕</button>' +
       '<div class="eyebrow">Parcours terminé</div>' +
-      '<h2>Bravo, tu parles Git !</h2>' +
+      '<h2>Bravo, tu parles Git et GitHub !</h2>' +
       '<p>Tu as traversé les ' + LEVELS.length + ' missions et gagné ' +
       (state.completed.length * XP_PER_LEVEL) + ' XP. Tu sais maintenant créer un dépôt, ' +
-      'valider des changements, naviguer entre branches, fusionner et réparer.</p>' +
+      'valider des changements, naviguer entre branches, fusionner, réparer, publier sur ' +
+      'GitHub et ouvrir une pull request.</p>' +
       '<div class="level-dots">' + dots + '</div>' +
       '<div class="modal-cards">' +
       '<div class="modal-card"><span class="mc-icon">🧱</span><strong>Les bases</strong>' +
       '<span>init, status, add, commit, log, diff</span></div>' +
       '<div class="modal-card"><span class="mc-icon">🌿</span><strong>Les branches</strong>' +
-      '<span>branch, switch, merge, conflits</span></div>' +
-      '<div class="modal-card"><span class="mc-icon">🛟</span><strong>Les secours</strong>' +
-      '<span>reset, restore, merge --abort</span></div>' +
+      '<span>branch, switch, merge, conflits, reset</span></div>' +
+      '<div class="modal-card"><span class="mc-icon">🐙</span><strong>GitHub</strong>' +
+      '<span>remote, push, pull, clone, pull requests</span></div>' +
       '</div>' +
       '<div class="modal-note">La suite ? Publie un vrai projet sur GitHub, essaie ' +
-      '<code>git rebase</code>, et garde <code>git status</code> comme réflexe.</div>' +
+      '<code>git rebase</code>, et garde <code>git status</code> comme réflexe. ' +
+      'Le jeu existe aussi en version 100 % terminal : <code>npm run play</code>.</div>' +
       '<div class="modal-actions">' +
       '<button class="btn btn-ghost" type="button" data-action="replay">Rejouer</button>' +
       '<button class="btn btn-primary" type="button" data-action="goto-sandbox">Explorer le bac à sable</button>' +
@@ -822,6 +933,7 @@
     el.termForm = $('termForm');
     el.termInput = $('termInput');
     el.missionBadge = $('missionBadge');
+    el.missionTheme = $('missionTheme');
     el.missionXp = $('missionXp');
     el.missionTitle = $('missionTitle');
     el.missionStory = $('missionStory');
@@ -840,6 +952,8 @@
     el.graph = $('graph');
     el.branchList = $('branchList');
     el.fileList = $('fileList');
+    el.githubBody = $('githubBody');
+    el.githubState = $('githubState');
     el.promptBranch = $('promptBranch');
     el.clearBtn = $('clearBtn');
     el.helpBtn = $('helpBtn');
@@ -878,7 +992,14 @@
 
     el.branchList.addEventListener('click', function (ev) {
       var chip = ev.target.closest('[data-branch]');
-      if (chip) insertCommand('git switch ' + chip.getAttribute('data-branch'));
+      if (chip) { insertCommand('git switch ' + chip.getAttribute('data-branch')); return; }
+      var remoteChip = ev.target.closest('[data-cmd]');
+      if (remoteChip) insertCommand(remoteChip.getAttribute('data-cmd'));
+    });
+
+    el.githubBody.addEventListener('click', function (ev) {
+      var item = ev.target.closest('[data-cmd]');
+      if (item) insertCommand(item.getAttribute('data-cmd'));
     });
 
     el.modal.addEventListener('click', onModalClick);
